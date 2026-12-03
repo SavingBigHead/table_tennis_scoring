@@ -13,11 +13,14 @@ public final class MatchStore {
     public Match active;
     public final List<Match> history = new ArrayList<>();
     public int theme; // 0 system, 1 light, 2 dark
+    public int colorScheme; // Independent of light/dark mode; 0 follows the wallpaper.
     public boolean recoveryWarning;
 
     public MatchStore(Context context) {
         prefs = context.getSharedPreferences("pingpong_v1", Context.MODE_PRIVATE);
         theme = prefs.getInt("theme", 0);
+        colorScheme = prefs.getInt("color_scheme", Palette.DYNAMIC);
+        if (colorScheme < 0 || colorScheme >= Palette.NAMES.length) colorScheme = Palette.DYNAMIC;
         try {
             JSONObject data = new JSONObject(prefs.getString("data", "{}"));
             if (data.has("active")) active = decode(data.getJSONObject("active"));
@@ -46,7 +49,8 @@ public final class MatchStore {
             JSONArray entries = new JSONArray();
             for (Match match : history) entries.put(encode(match));
             data.put("history", entries);
-            return prefs.edit().putString("data", data.toString()).putInt("theme", theme).commit();
+            return prefs.edit().putString("data", data.toString()).putInt("theme", theme)
+                    .putInt("color_scheme", colorScheme).commit();
         } catch (Exception error) { return false; }
     }
 

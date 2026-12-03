@@ -77,10 +77,25 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void render() {
+    @Override protected void onResume() {
+        super.onResume();
+        // Refresh wallpaper colors when returning from system personalization settings.
+        if (store != null && p != null && !p.sameColors(currentPalette())) {
+            if (currentDialog != null) currentDialog.dismiss();
+            render();
+        }
+    }
+
+    private boolean darkMode(int theme) {
         boolean systemDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-        p = new Palette(store.theme == 2 || (store.theme == 0 && systemDark));
+        return theme == 2 || (theme == 0 && systemDark);
+    }
+
+    private Palette currentPalette() { return new Palette(this, darkMode(store.theme), store.colorScheme); }
+
+    private void render() {
+        p = currentPalette();
         root = row();
         root.setBackgroundColor(p.background);
         root.setPadding(dp(12), dp(8), dp(20), dp(8));
@@ -138,8 +153,6 @@ public final class MainActivity extends Activity {
         LinearLayout bar = row(); bar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = column();
         titles.addView(text("乒乓记分", 23, p.text, true));
-        TextView subtitle = text("每一分，都算数。", 11, p.muted, false);
-        titles.addView(subtitle);
         bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         bar.addView(action("新比赛", "plus", p.primary, p.onPrimary, this::newMatchDialog), lp(108, 42));
         View more = action("", "more", p.background, p.muted, null);
@@ -217,7 +230,7 @@ public final class MainActivity extends Activity {
         name.setSingleLine(); name.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         if (!m.gameOver && m.server() == player) {
-            TextView serve = pill("● 发球", p.dark ? Palette.c("3D5846") : Palette.c("F3FAF3"), ink);
+            TextView serve = pill("● 发球", p.surface, ink);
             top.addView(serve, lp(64, 27));
         } else if (m.complete && m.winner() == player) {
             top.addView(icon("trophy", ink, 24), lp(24, 24));
@@ -461,6 +474,10 @@ public final class MainActivity extends Activity {
     private String validName(EditText input, String fallback) { String name = input.getText().toString().trim(); return name.isEmpty() ? fallback : name; }
 
     private LinearLayout choices(String[] labels, int[] values, int[] selected) {
+        return choices(labels, values, selected, null);
+    }
+
+    private LinearLayout choices(String[] labels, int[] values, int[] selected, Runnable onChange) {
         LinearLayout group = row(); group.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < labels.length; i++) {
             final int value = values[i];
@@ -477,6 +494,7 @@ public final class MainActivity extends Activity {
                     child.setTypeface(Typeface.create("sans-serif", active ? Typeface.BOLD : Typeface.NORMAL));
                     child.setSelected(active);
                 }
+                if (onChange != null) onChange.run();
             });
             button.setSelected(selected[0] == value);
         }
@@ -485,11 +503,51 @@ public final class MainActivity extends Activity {
 
     private void themeDialog() {
         LinearLayout body = column();
+        boolean compact = getResources().getConfiguration().screenHeightDp < 360;
         int[] theme = {store.theme};
-        body.addView(choices(new String[]{"跟随系统", "浅色", "深色"}, new int[]{0, 1, 2}, theme), lp(-1, 44));
-        showDialog("外观主题", "在喜欢的配色里，专注比赛。", body, "应用", () -> {
-            store.theme = theme[0]; persist(); currentDialog.dismiss(); render();
+        int[] scheme = {store.colorScheme};
+        LinearLayout swatches = row();
+        if (!compact) label(body, "明暗模式");
+        body.addView(choices(new String[]{"跟随系统", "浅色", "深色"}, new int[]{0, 1, 2}, theme,
+                () -> paletteChoices(swatches, scheme, theme)), lp(-1, compact ? 36 : 40));
+        if (compact) space(body, 8); else label(body, "配色方案");
+        paletteChoices(swatches, scheme, theme);
+        body.addView(swatches, lp(-1, compact ? 68 : 84));
+        space(body, compact ? 8 : 10);
+        body.addView(text(Build.VERSION.SDK_INT >= 31 ? "动态配色随系统壁纸变化，双方使用不同色调。"
+                : "动态配色支持 Android 12 及以上；此设备使用薄荷绿替代。", 11, p.muted, false));
+        showDialog("外观主题", "选择明暗模式，为双方配上喜欢的颜色。", body, "应用", () -> {
+            store.theme = theme[0]; store.colorScheme = scheme[0];
+            persist(); currentDialog.dismiss(); render();
         }, "取消", () -> currentDialog.dismiss());
+    }
+
+    private void paletteChoices(LinearLayout group, int[] selected, int[] theme) {
+        group.removeAllViews();
+        for (int i = 0; i < Palette.NAMES.length; i++) {
+            final int scheme = i;
+            Palette preview = new Palette(this, darkMode(theme[0]), i);
+            boolean active = selected[0] == i;
+            LinearLayout card = column(); card.setGravity(Gravity.CENTER);
+            GradientDrawable outline = round(active ? p.primaryContainer : p.surfaceHigh, 16);
+            outline.setStroke(dp(active ? 2 : 1), active ? p.primary : p.line);
+            card.setBackground(outline); card.setSelected(active); card.setFocusable(true);
+            card.setContentDescription(Palette.NAMES[i] + "主题");
+            LinearLayout dots = row(); dots.setGravity(Gravity.CENTER);
+            View a = new View(this), b = new View(this);
+            GradientDrawable aBorder = round(preview.primaryContainer, 24); aBorder.setStroke(dp(1), preview.onPrimaryContainer);
+            GradientDrawable bBorder = round(preview.secondaryContainer, 24); bBorder.setStroke(dp(1), preview.onSecondaryContainer);
+            a.setBackground(aBorder); b.setBackground(bBorder);
+            dots.addView(a, lp(24, 24));
+            LinearLayout.LayoutParams gap = lp(24, 24); gap.leftMargin = dp(3); dots.addView(b, gap);
+            card.addView(dots, lp(-1, 34));
+            TextView title = text(Palette.NAMES[i], 10, active ? p.onPrimaryContainer : p.text, active);
+            title.setSingleLine(); title.setGravity(Gravity.CENTER); card.addView(title, lp(-1, 24));
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -1, 1);
+            if (i > 0) cell.leftMargin = dp(6);
+            group.addView(card, cell);
+            card.setOnClickListener(v -> { selected[0] = scheme; paletteChoices(group, selected, theme); });
+        }
     }
 
     private void rulesDialog() {
@@ -586,7 +644,7 @@ public final class MainActivity extends Activity {
         GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d;
     }
     private void clickable(View view, int color, int radius, Runnable run) {
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(p.dark ? 0x22FFFFFF : 0x16386A50),
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf((p.primary & 0x00FFFFFF) | 0x22000000),
                 round(color, radius), round(0xFFFFFFFF, radius)));
         view.setClipToOutline(true); view.setFocusable(true); view.setClickable(true);
         if (run != null) view.setOnClickListener(v -> run.run());
